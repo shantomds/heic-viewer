@@ -1,0 +1,18 @@
+# build output (upload dist/ files to a GitHub Release, don't commit them)
+build/
+dist/
+thumbnailer/target/
+*.spec
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# editors and OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+build.log
