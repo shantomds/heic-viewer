@@ -8,6 +8,8 @@ Photos:  + / - or wheel zoom · 0 fit · 1 actual size · drag to pan · double-
 Videos:  Space play/pause · Shift+Left/Right seek 10 s · M mute · click the bar to seek
 Both:    Left/Right previous/next file in folder · R / L rotate · Ctrl+S save a copy
          (for a video: the current frame) · Ctrl+O open · F11 full screen · Esc exit
+         Ctrl+E convert one image or a batch to JPG / PNG / PDF
+         Drag a file from File Explorer onto the window to open it
 """
 import ctypes
 import os
@@ -15,6 +17,7 @@ import sys
 import threading
 import time
 
+import convert
 import thumbs
 from thumbs import IMAGE_EXTS, VIDEO_EXTS
 
@@ -31,6 +34,16 @@ from win11 import style_title_bar, system_theme  # noqa: E402
 def fmt_time(t):
     t = max(0, int(t))
     return f"{t // 3600}:{t // 60 % 60:02d}:{t % 60:02d}" if t >= 3600 else f"{t // 60}:{t % 60:02d}"
+
+
+def shade(color, amt):
+    """Lighten (amt > 0) or darken (amt < 0) a #rrggbb colour."""
+    r, g, b = int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16)
+    if amt >= 0:
+        r, g, b = (int(c + (255 - c) * amt) for c in (r, g, b))
+    else:
+        r, g, b = (int(c * (1 + amt)) for c in (r, g, b))
+    return f"#{r:02x}{g:02x}{b:02x}"
 
 
 # ---------------------------------------------------------------- photos
@@ -109,8 +122,8 @@ def make_ui():
     class IconButton(tk.Canvas):
         """Flat Windows 11 style button: an icon with a rounded highlight and a tooltip."""
 
-        def __init__(self, parent, ui, glyph, tip, command):
-            self.w, self.h = ui.px(40), ui.px(36)
+        def __init__(self, parent, ui, glyph, tip, command, font=None, w=None):
+            self.w, self.h = w or ui.px(40), ui.px(36)
             super().__init__(parent, width=self.w, height=self.h, bg=ui.t["bg"], highlightthickness=0)
             self.ui, self.tip, self.command = ui, tip, command
             self.enabled, self.popup, self.timer = True, None, None
@@ -118,7 +131,8 @@ def make_ui():
             a, b, c, d = m, m, self.w - m, self.h - m
             pts = [a + r, b, c - r, b, c, b, c, b + r, c, d - r, c, d, c - r, d, a + r, d, a, d, a, d - r, a, b + r, a, b]
             self.back = self.create_polygon(pts, smooth=True, fill=ui.t["bg"], outline="")
-            self.icon = self.create_text(self.w // 2, self.h // 2, text=glyph, fill=ui.t["fg"], font=ui.icon_font)
+            self.icon = self.create_text(self.w // 2, self.h // 2, text=glyph, fill=ui.t["fg"],
+                                         font=font or ui.icon_font)
             self.bind("<Enter>", self.enter)
             self.bind("<Leave>", self.leave)
             self.bind("<ButtonPress-1>", lambda e: self.shade("press"))
@@ -172,6 +186,124 @@ def make_ui():
                 y = self.winfo_rooty() - p.winfo_reqheight() - self.ui.px(4)
             p.geometry(f"+{max(0, x)}+{y}")
 
+    def _round_pts(w, h, m, r):
+        a, b, c, d = m, m, w - m, h - m
+        return [a + r, b, c - r, b, c, b, c, b + r, c, d - r, c, d,
+                c - r, d, a + r, d, a, d, a, d - r, a, b + r, a, b]
+
+    class Btn(tk.Canvas):
+        """Flat Windows 11 text button; primary = accent filled."""
+
+        def __init__(self, parent, ui, text, command, primary=False, w=None):
+            self.ui, self.command, self.primary = ui, command, primary
+            self.w, self.h = w or ui.px(110), ui.px(34)
+            super().__init__(parent, width=self.w, height=self.h, bg=ui.t["bg"], highlightthickness=0)
+            self.enabled, self.state = True, 0
+            self.rect = self.create_polygon(_round_pts(self.w, self.h, ui.px(1), ui.px(6)),
+                                            smooth=True, fill=ui.t["bg"], outline="")
+            self.label = self.create_text(self.w // 2, self.h // 2, text=text,
+                                          fill=self._fg(), font=ui.small_font)
+            self.bind("<Enter>", lambda e: self._set(1))
+            self.bind("<Leave>", lambda e: self._set(0))
+            self.bind("<ButtonPress-1>", lambda e: self._set(2))
+            self.bind("<ButtonRelease-1>", self._release)
+            self.config(cursor="hand2")
+            self._paint()
+
+        def _fg(self):
+            t = self.ui.t
+            if not self.enabled:
+                return t["off"]
+            return "#ffffff" if self.primary else t["fg"]
+
+        def _fill(self):
+            t = self.ui.t
+            if not self.enabled:
+                return t["track"] if self.primary else t["bg"]
+            if self.primary:
+                return [t["accent"], shade(t["accent"], 0.12), shade(t["accent"], -0.12)][self.state]
+            return [t["bg"], t["hover"], t["press"]][self.state]
+
+        def _paint(self):
+            self.itemconfig(self.rect, fill=self._fill(), outline="" if self.primary else self.ui.t["track"])
+            self.itemconfig(self.label, fill=self._fg())
+
+        def _set(self, s):
+            self.state = s if self.enabled else 0
+            self._paint()
+
+        def _release(self, e):
+            inside = 0 <= e.x < self.w and 0 <= e.y < self.h
+            self._set(1 if inside else 0)
+            if inside and self.enabled and self.command:
+                self.command()
+
+        def set_text(self, text):
+            self.itemconfig(self.label, text=text)
+
+        def set(self, enabled=None):
+            if enabled is not None:
+                self.enabled = enabled
+                self._set(0)
+
+    class Chip(tk.Canvas):
+        """A selectable pill, used to pick the output format."""
+
+        def __init__(self, parent, ui, text, command, w=None):
+            self.ui, self.command = ui, command
+            self.w, self.h = w or ui.px(62), ui.px(34)
+            super().__init__(parent, width=self.w, height=self.h, bg=ui.t["bg"], highlightthickness=0)
+            self.sel = False
+            self.rect = self.create_polygon(_round_pts(self.w, self.h, ui.px(1), ui.px(6)),
+                                            smooth=True, fill=ui.t["bg"], outline=ui.t["track"])
+            self.label = self.create_text(self.w // 2, self.h // 2, text=text, fill=ui.t["fg"],
+                                          font=ui.small_font)
+            self.bind("<Enter>", lambda e: self._paint(True))
+            self.bind("<Leave>", lambda e: self._paint())
+            self.bind("<Button-1>", lambda e: self.command())
+            self.config(cursor="hand2")
+
+        def _paint(self, hover=False):
+            t = self.ui.t
+            if self.sel:
+                tint = shade(t["accent"], -0.55) if t["dark"] else shade(t["accent"], 0.78)
+                self.itemconfig(self.rect, fill=tint, outline=t["accent"])
+            else:
+                self.itemconfig(self.rect, fill=t["hover"] if hover else t["bg"], outline=t["track"])
+
+        def selected(self, on):
+            self.sel = on
+            self._paint()
+
+    class Check(tk.Frame):
+        """A checkbox with a label, bound to a BooleanVar."""
+
+        def __init__(self, parent, ui, text, var):
+            super().__init__(parent, bg=ui.t["bg"])
+            self.ui, self.var, self.s = ui, var, ui.px(18)
+            self.box = tk.Canvas(self, width=self.s, height=self.s, bg=ui.t["bg"], highlightthickness=0)
+            self.box.pack(side="left")
+            self.text = tk.Label(self, text=text, bg=ui.t["bg"], fg=ui.t["fg"], font=ui.small_font)
+            self.text.pack(side="left", padx=(ui.px(8), 0))
+            for w in (self, self.box, self.text):
+                w.bind("<Button-1>", self.toggle)
+                w.config(cursor="hand2")
+            self.draw()
+
+        def draw(self):
+            t, s = self.ui.t, self.s
+            self.box.delete("all")
+            on = self.var.get()
+            self.box.create_rectangle(1, 1, s - 1, s - 1, fill=t["accent"] if on else t["bg"],
+                                      outline=t["accent"] if on else t["track"], width=1)
+            if on:
+                self.box.create_line(s * 0.24, s * 0.52, s * 0.42, s * 0.70, s * 0.76, s * 0.28,
+                                     fill="#ffffff", width=2, joinstyle="round", capstyle="round")
+
+        def toggle(self, _=None):
+            self.var.set(not self.var.get())
+            self.draw()
+
     class Viewer:
         def __init__(self, root, path=None):
             self.root = root
@@ -214,6 +346,10 @@ def make_ui():
                 return b
             button(self.top, G_OPEN, "Open (Ctrl+O)", self.open_dialog)
             self.b_save = button(self.top, G_SAVE, "Save a copy (Ctrl+S)", self.save_as)
+            self.b_convert = IconButton(self.top, self, "Convert",
+                                        "Convert to JPG, PNG or PDF (Ctrl+E)", self.convert_dialog,
+                                        font=self.small_font, w=self.px(74))
+            self.b_convert.pack(side="left", padx=self.px(1), pady=self.px(4))
             self.b_rotate = button(self.top, G_ROTATE, "Rotate (R)", lambda: self.rotate(-90))
             self.b_full = button(self.top, G_FULL, "Full screen (F11)", self.toggle_fullscreen, "right")
             self.b_prev = button(self.bottom, G_PREV, "Previous (Left)", lambda: self.step(-1))
@@ -230,6 +366,7 @@ def make_ui():
 
             for keys, fn in {
                 ("<Control-o>",): self.open_dialog, ("<Control-s>",): self.save_as,
+                ("<Control-e>",): self.convert_dialog,
                 ("<Left>",): lambda: self.step(-1), ("<Right>",): lambda: self.step(1),
                 ("<Shift-Left>",): lambda: self.seek_by(-10), ("<Shift-Right>",): lambda: self.seek_by(10),
                 ("<space>",): self.toggle_play, ("m",): self.toggle_mute,
@@ -252,6 +389,7 @@ def make_ui():
             root.protocol("WM_DELETE_WINDOW", self.quit)
 
             self.refresh_buttons()
+            self.enable_drop()                  # drop a file from Explorer onto the window to open it
             if path:
                 self.load_path(path)
             self.tick()
@@ -391,17 +529,249 @@ def make_ui():
                 base += f"_{fmt_time(self.player.clock()).replace(':', '-')}"
             out = filedialog.asksaveasfilename(
                 title="Save a copy", initialfile=base + ".jpg", defaultextension=".jpg",
-                initialdir=os.path.dirname(self.current()), filetypes=[("JPEG", "*.jpg"), ("PNG", "*.png")])
+                initialdir=os.path.dirname(self.current()),
+                filetypes=[("JPEG", "*.jpg"), ("PNG", "*.png"), ("PDF", "*.pdf")])
             if not out:
                 return
             try:
-                if out.lower().endswith((".jpg", ".jpeg")):
-                    img.convert("RGB").save(out, "JPEG", quality=95)
+                low = out.lower()
+                if low.endswith((".jpg", ".jpeg")):
+                    convert._flatten(img).save(out, "JPEG", quality=95)
+                elif low.endswith(".pdf"):
+                    convert._flatten(img).save(out, "PDF", resolution=100.0)
                 else:
                     img.save(out)
                 self.info.config(text=f"Saved {os.path.basename(out)}")
             except Exception as exc:
                 messagebox.showerror("Couldn't save", str(exc))
+
+        # ---------- convert ----------
+        def convert_dialog(self):
+            from tkinter import filedialog as fd
+            t = self.t
+            sel = {"paths": [], "out": None}
+            cur = self.current()
+            if cur and os.path.splitext(cur)[1].lower() in IMAGE_EXTS:
+                sel["paths"] = [cur]
+
+            win = tk.Toplevel(self.root, bg=t["bg"])
+            win.title("Convert")
+            win.transient(self.root)
+            win.resizable(False, False)
+            try:
+                icon = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))),
+                                    "heic_viewer.ico")
+                if os.path.exists(icon):
+                    win.iconbitmap(default=icon)
+            except Exception:
+                pass
+            pad, W = self.px(18), self.px(330)
+            frame = tk.Frame(win, bg=t["bg"])
+            frame.pack(fill="both", expand=True, padx=pad, pady=pad)
+
+            def label(text, **kw):
+                return tk.Label(frame, text=text, bg=t["bg"], fg=kw.pop("fg", t["fg"]),
+                                font=kw.pop("font", self.small_font), anchor="w", **kw)
+
+            label("Convert to", font=(self.small_font[0], 13, "bold")).pack(anchor="w")
+            src_lbl = label("", fg=t["dim"])
+            src_lbl.pack(anchor="w", pady=(self.px(3), self.px(10)))
+
+            row = tk.Frame(frame, bg=t["bg"])
+            row.pack(anchor="w")
+
+            def choose_files():
+                def pat(e):
+                    return " ".join("*" + x for x in sorted(e))
+                ps = fd.askopenfilenames(parent=win, title="Choose images",
+                                         filetypes=[("Images", pat(IMAGE_EXTS)), ("All files", "*.*")],
+                                         initialdir=os.path.dirname(cur) if cur else None)
+                if ps:
+                    sel["paths"] = list(ps)
+                    refresh()
+
+            def choose_folder():
+                d = fd.askdirectory(parent=win, title="Choose a folder of images",
+                                    initialdir=os.path.dirname(cur) if cur else None)
+                if d:
+                    ps = thumbs.list_media(d, IMAGE_EXTS)
+                    if ps:
+                        sel["paths"] = ps
+                        refresh()
+                    else:
+                        messagebox.showinfo("Convert", "No images in that folder.", parent=win)
+
+            Btn(row, self, "Choose files\u2026", choose_files, w=self.px(118)).pack(side="left")
+            Btn(row, self, "Choose folder\u2026", choose_folder, w=self.px(130)).pack(side="left", padx=(self.px(8), 0))
+
+            label("Format", fg=t["dim"]).pack(anchor="w", pady=(self.px(14), self.px(4)))
+            chips = tk.Frame(frame, bg=t["bg"])
+            chips.pack(anchor="w")
+            fmt = {"v": "jpg"}
+            chip_w = {}
+
+            def set_fmt(f):
+                fmt["v"] = f
+                for k, c in chip_w.items():
+                    c.selected(k == f)
+                update_combine()
+
+            for f, lab in (("jpg", "JPG"), ("png", "PNG"), ("pdf", "PDF")):
+                chip_w[f] = c = Chip(chips, self, lab, lambda f=f: set_fmt(f))
+                c.pack(side="left", padx=(0, self.px(8)))
+
+            combine_var = tk.BooleanVar(value=True)
+            combine = Check(frame, self, "Combine into one PDF", combine_var)
+
+            def update_combine():
+                if fmt["v"] == "pdf" and len(sel["paths"]) > 1:
+                    combine.pack(anchor="w", pady=(self.px(10), 0))
+                else:
+                    combine.pack_forget()
+
+            label("Save to", fg=t["dim"]).pack(anchor="w", pady=(self.px(14), self.px(4)))
+            out_row = tk.Frame(frame, bg=t["bg"])
+            out_row.pack(anchor="w", fill="x")
+            out_lbl = tk.Label(out_row, text="The same folder as each image", bg=t["bg"], fg=t["fg"],
+                               font=self.small_font, anchor="w", wraplength=W - self.px(90), justify="left")
+            out_lbl.pack(side="left")
+
+            def choose_out():
+                d = fd.askdirectory(parent=win, title="Save converted files to")
+                sel["out"] = d or None
+                out_lbl.config(text=d if d else "The same folder as each image")
+
+            Btn(out_row, self, "Change\u2026", choose_out, w=self.px(84)).pack(side="right")
+
+            status = label("", fg=t["dim"])
+            status.pack(anchor="w", pady=(self.px(16), 0))
+            res = {"folder": None}
+            open_btn = Btn(frame, self, "Open folder",
+                           lambda: res["folder"] and os.startfile(res["folder"]), w=self.px(118))
+            go = Btn(frame, self, "Convert", lambda: run(), primary=True, w=W)
+
+            def refresh():
+                n = len(sel["paths"])
+                src_lbl.config(text="No files chosen yet." if n == 0 else
+                               os.path.basename(sel["paths"][0]) if n == 1 else f"{n} files")
+                update_combine()
+                go.set(enabled=n > 0)
+
+            def done(outs, errs):
+                if outs:
+                    msg = f"Done \u2014 {len(outs)} file" + ("s" if len(outs) != 1 else "")
+                    if errs:
+                        msg += f", {len(errs)} failed"
+                    res["folder"] = sel["out"] or os.path.dirname(outs[0])
+                    open_btn.pack(anchor="w", pady=(self.px(8), 0), before=go)
+                else:
+                    msg = f"Couldn't convert ({len(errs)} failed)."
+                status.config(text=msg, fg=t["fg"])
+                go.set(enabled=True)
+                go.set_text("Convert")
+
+            def run():
+                import queue
+                paths = list(sel["paths"])
+                if not paths:
+                    return
+                f, comb = fmt["v"], combine_var.get()
+                go.set(enabled=False)
+                go.set_text("Converting\u2026")
+                q = queue.Queue()
+
+                def work():
+                    outs, errs = convert.convert_many(
+                        paths, f, sel["out"], combine=comb,
+                        progress=lambda i, n, p: q.put(("prog", i, n, p)))
+                    q.put(("done", outs, errs))
+
+                def poll():            # all Tk calls stay on the main thread
+                    try:
+                        while True:
+                            m = q.get_nowait()
+                            if m[0] == "prog":
+                                status.config(text=f"{m[1]}/{m[2]}   {os.path.basename(m[3])}", fg=t["dim"])
+                            else:
+                                done(m[1], m[2])
+                                return
+                    except queue.Empty:
+                        pass
+                    self.root.after(60, poll)
+
+                threading.Thread(target=work, daemon=True).start()
+                self.root.after(60, poll)
+
+            go.pack(fill="x", pady=(self.px(12), 0))
+            set_fmt("jpg")
+            refresh()
+
+            win.update_idletasks()
+            x = self.root.winfo_rootx() + (self.root.winfo_width() - win.winfo_reqwidth()) // 2
+            y = self.root.winfo_rooty() + (self.root.winfo_height() - win.winfo_reqheight()) // 3
+            win.geometry(f"+{max(0, x)}+{max(0, y)}")
+            try:
+                style_title_bar(win, t)
+            except Exception:
+                pass
+            win.grab_set()
+            win.focus_set()
+
+        # ---------- drag and drop (open a dropped file) ----------
+        def enable_drop(self):
+            try:
+                from ctypes import wintypes
+                user32, shell32 = ctypes.windll.user32, ctypes.windll.shell32
+                hwnd = user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+                shell32.DragAcceptFiles(hwnd, True)
+                WM_DROPFILES, GWLP_WNDPROC = 0x0233, -4
+                LRESULT = ctypes.c_ssize_t
+                WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT,
+                                             wintypes.WPARAM, wintypes.LPARAM)
+                getf = getattr(user32, "GetWindowLongPtrW", user32.GetWindowLongW)
+                setf = getattr(user32, "SetWindowLongPtrW", user32.SetWindowLongW)
+                getf.restype = setf.restype = ctypes.c_void_p
+                getf.argtypes = [wintypes.HWND, ctypes.c_int]
+                setf.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_void_p]
+                call = user32.CallWindowProcW
+                call.restype = LRESULT
+                call.argtypes = [ctypes.c_void_p, wintypes.HWND, wintypes.UINT,
+                                 wintypes.WPARAM, wintypes.LPARAM]
+                old = getf(hwnd, GWLP_WNDPROC)
+
+                def proc(h, msg, wp, lp):
+                    if msg == WM_DROPFILES:
+                        try:
+                            self.handle_drop(wp)
+                        finally:
+                            shell32.DragFinish(wp)
+                        return 0
+                    return call(old, h, msg, wp, lp)
+
+                self._wndproc = WNDPROC(proc)       # keep a reference so it is not garbage-collected
+                setf(hwnd, GWLP_WNDPROC, ctypes.cast(self._wndproc, ctypes.c_void_p))
+            except Exception:
+                pass
+
+        def handle_drop(self, hdrop):
+            shell32 = ctypes.windll.shell32
+            shell32.DragQueryFileW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_wchar_p, ctypes.c_uint]
+            n = shell32.DragQueryFileW(hdrop, 0xFFFFFFFF, None, 0)
+            paths = []
+            for i in range(n):
+                length = shell32.DragQueryFileW(hdrop, i, None, 0)
+                buf = ctypes.create_unicode_buffer(length + 1)
+                shell32.DragQueryFileW(hdrop, i, buf, length + 1)
+                paths.append(buf.value)
+            files = [p for p in paths if os.path.splitext(p)[1].lower() in EXTS]
+            if files:
+                self.root.after(0, lambda: self._drop_open(files[0]))
+
+        def _drop_open(self, path):
+            self.root.deiconify()
+            self.root.lift()
+            self.root.focus_force()
+            self.load_path(path)
 
         # ---------- main loop ----------
         def tick(self):

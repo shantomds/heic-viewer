@@ -13,7 +13,10 @@ It also adds real **previews in File Explorer** for those files.
 - **Quick browsing**: ← / → go through the folder, and the next photo is prepared in advance.
 - **Zoom and pan**: mouse wheel zooms towards the pointer, drag to move, double-click for 100%.
 - **Video playback with sound**: play/pause, seek bar, mute, rotate.
-- **Save a copy** as JPG or PNG, including the current frame of a video.
+- **Convert to JPG, PNG or PDF** (Ctrl+E): one image, many files, or a whole folder at once. When you
+  convert several images to PDF you can make one combined multi-page PDF or a separate PDF for each.
+- **Drag and drop**: drop a photo or video from File Explorer onto the window to open it.
+- **Save a copy** as JPG, PNG or PDF, including the current frame of a video.
 - **No admin rights needed**: installs for the current user only.
 
 ## Install
@@ -45,13 +48,15 @@ Silent uninstall: `"%LOCALAPPDATA%\Programs\HEIC Viewer\HEIC Viewer.exe" --unins
 | Shift + ← / → | Jump 10 s back / forward |
 | M | Mute |
 | Ctrl+O / Ctrl+S | Open / save a copy |
+| Ctrl+E | Convert to JPG / PNG / PDF (one file or a batch) |
 | F11, Esc | Full screen, leave full screen or close |
 
 ## How it works
 
 | Part | File | What it does |
 |---|---|---|
-| Viewer | `src/heic_viewer.py` | The window (Tkinter), photo cache and zoom drawing |
+| Viewer | `src/heic_viewer.py` | The window (Tkinter), photo cache, zoom drawing and the Convert dialog |
+| Convert | `src/convert.py` | Converts images to JPG / PNG / PDF, single or batch (no Tk, easy to test) |
 | Video | `src/video.py` | Decodes video with FFmpeg (PyAV) and plays sound with PortAudio |
 | Previews engine | `src/thumbs.py` | Makes preview pictures; `--serve` runs it as a warm helper process |
 | Explorer add-on | `thumbnailer/lib.rs` | A small COM DLL (`IThumbnailProvider`) that File Explorer loads; it asks the helper for each picture |
