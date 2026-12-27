@@ -19,6 +19,7 @@ import time
 
 import convert
 import thumbs
+import version
 from thumbs import IMAGE_EXTS, VIDEO_EXTS
 
 EXTS = IMAGE_EXTS | VIDEO_EXTS
@@ -338,6 +339,22 @@ def make_ui():
             self.bottom = tk.Frame(root, bg=t["bg"])
             self.canvas = tk.Canvas(root, bg=t["view"], highlightthickness=0)
             self.bar = tk.Canvas(root, height=self.px(16), bg=t["bg"], highlightthickness=0, cursor="hand2")
+
+            # update notice bar (hidden until a newer release is found)
+            self.update_available = None
+            self.update_bar = tk.Frame(root, bg=t["accent"])
+            self.update_lbl = tk.Label(self.update_bar, text="", bg=t["accent"], fg="white",
+                                       font=self.small_font)
+            self.update_lbl.pack(side="left", padx=(self.px(12), self.px(8)), pady=self.px(5))
+            dl = tk.Label(self.update_bar, text="Download", bg=t["accent"], fg="white", cursor="hand2",
+                          font=(self.small_font[0], self.small_font[1], "underline"))
+            dl.pack(side="left")
+            dl.bind("<Button-1>", lambda e: self.open_update())
+            xb = tk.Label(self.update_bar, text="\u2715", bg=t["accent"], fg="white", cursor="hand2",
+                          font=self.small_font)
+            xb.pack(side="right", padx=self.px(10))
+            xb.bind("<Button-1>", lambda e: self.dismiss_update())
+
             self.layout()
 
             def button(parent, glyph, tip, cmd, side="left"):
@@ -395,6 +412,8 @@ def make_ui():
             self.tick()
             # load the video engine in the background so the first video opens quickly
             threading.Thread(target=self.warm_up, daemon=True).start()
+            # check for a newer release in the background (cached, at most once a day)
+            threading.Thread(target=self.start_update_check, daemon=True).start()
 
         def px(self, n):
             return round(n * self.scale)
@@ -408,14 +427,46 @@ def make_ui():
                 pass
 
         def layout(self):
-            for w in (self.top, self.bottom, self.bar, self.canvas):
+            for w in (self.update_bar, self.top, self.bottom, self.bar, self.canvas):
                 w.pack_forget()
+            if self.update_available and not self.fullscreen:
+                self.update_bar.pack(fill="x", side="top")
             if not self.fullscreen:
                 self.top.pack(fill="x", side="top", padx=self.px(6))
                 self.bottom.pack(fill="x", side="bottom", padx=self.px(6))
             if self.player:
                 self.bar.pack(fill="x", side="bottom")
             self.canvas.pack(fill="both", expand=True)
+
+        # ---------- update check ----------
+        def start_update_check(self):
+            try:
+                import update
+                info = update.check(version.VERSION)
+            except Exception:
+                info = None
+            if info:
+                self.root.after(0, lambda: self.show_update(info))
+
+        def show_update(self, info):
+            self.update_available = info
+            self.update_lbl.config(text=f"A new version is available \u2014 {info['display']}")
+            self.layout()
+
+        def open_update(self):
+            if self.update_available:
+                import webbrowser
+                webbrowser.open(self.update_available["url"])
+
+        def dismiss_update(self):
+            if self.update_available:
+                try:
+                    import update
+                    update.dismiss(self.update_available["tag"])
+                except Exception:
+                    pass
+            self.update_available = None
+            self.layout()
 
         def refresh_buttons(self):
             photo, video, many = self.photo is not None, self.player is not None, len(self.files) > 1

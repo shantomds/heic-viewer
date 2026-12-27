@@ -17,6 +17,9 @@ It also adds real **previews in File Explorer** for those files.
   convert several images to PDF you can make one combined multi-page PDF or a separate PDF for each.
 - **Drag and drop**: drop a photo or video from File Explorer onto the window to open it.
 - **Save a copy** as JPG, PNG or PDF, including the current frame of a video.
+- **Update notice**: tells you when a newer version is on GitHub, with a one-click **Download**.
+  It checks at most once a day; turn it off with `{"enabled": false}` in
+  `%LOCALAPPDATA%\HEIC Viewer\update.json`.
 - **No admin rights needed**: installs for the current user only.
 
 ## Install
@@ -57,6 +60,7 @@ Silent uninstall: `"%LOCALAPPDATA%\Programs\HEIC Viewer\HEIC Viewer.exe" --unins
 |---|---|---|
 | Viewer | `src/heic_viewer.py` | The window (Tkinter), photo cache, zoom drawing and the Convert dialog |
 | Convert | `src/convert.py` | Converts images to JPG / PNG / PDF, single or batch (no Tk, easy to test) |
+| Update check | `src/update.py` | Asks GitHub for the latest release (cached daily); the viewer shows a notice bar |
 | Video | `src/video.py` | Decodes video with FFmpeg (PyAV) and plays sound with PortAudio |
 | Previews engine | `src/thumbs.py` | Makes preview pictures; `--serve` runs it as a warm helper process |
 | Explorer add-on | `thumbnailer/lib.rs` | A small COM DLL (`IThumbnailProvider`) that File Explorer loads; it asks the helper for each picture |

@@ -73,9 +73,9 @@ def main():
     dll = os.path.join(BUILD, "cargo", "release", "heic_thumb.dll")
 
     # 2. The app (one folder: starts fast, and the DLL needs a fixed path to it)
+    # ssl / _ssl / _hashlib are kept: the update check talks to GitHub over HTTPS
     pyinstaller("heic_viewer.py", APP_NAME, "--collect-all", "pillow_heif",
-                "--exclude-module", "setup_app", "--exclude-module", "ssl", "--exclude-module", "_ssl",
-                "--exclude-module", "_hashlib", description=APP_NAME)
+                "--exclude-module", "setup_app", description=APP_NAME)
     app = os.path.join(BUILD, "app", APP_NAME)
     shutil.copy2(dll, app)
     for doc in ("LICENSE", "THIRD-PARTY-NOTICES.md"):
